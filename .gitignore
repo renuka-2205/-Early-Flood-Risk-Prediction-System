@@ -1,0 +1,70 @@
+# Documents kept on this computer only
+docs/
+GUIDE.pdf
+TASK.md
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+*.egg-info/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+.vite/
+npm-debug.log*
+
+# Local database, trained models and logs (rebuilt by the scripts)
+database/*
+!database/.gitkeep
+models/*
+!models/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Generated data and reports
+data/processed/*
+!data/processed/.gitkeep
+reports/figures/*
+!reports/figures/.gitkeep
+reports/*.json
+reports/dataset_inspection.txt
+reports/eda_report.txt
+
+# Local database and model files, wherever they are written
+*.db
+*.sqlite
+*.sqlite3
+*.joblib
+*.keras
+
+# Test and coverage output
+.coverage
+htmlcov/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Editor / OS
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+# Temporary files and archives
+*.tmp
+*.bak
+*.swp
+*.log
+*.zip
