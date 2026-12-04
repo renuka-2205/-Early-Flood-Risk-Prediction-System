@@ -1,4 +1,6 @@
 """Cleaning, timestamp normalisation and integration (Module 2)."""
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -88,8 +90,47 @@ def load_flood_events(path=config.FLOOD_EVENTS_CSV):
     inventory = pd.read_csv(path, low_memory=False)
     places = (inventory["Districts"].astype("string").fillna("") + " "
               + inventory["Location"].astype("string").fillna(""))
-    local = inventory[places.str.contains("Kamrup|Guwahati|Gauhati", case=False)]
+    return _event_dates(inventory[places.str.contains("Kamrup|Guwahati|Gauhati", case=False)])
 
+
+def distance_km(lat1, lon1, lat2, lon2):
+    """Great-circle distance; works on numbers or arrays."""
+    lat1, lat2 = np.radians(lat1), np.radians(lat2)
+    a = (np.sin((lat2 - lat1) / 2) ** 2
+         + np.cos(lat1) * np.cos(lat2) * np.sin(np.radians(lon2 - lon1) / 2) ** 2)
+    return 2 * 6371 * np.arcsin(np.sqrt(a))
+
+
+def flood_events_near(lat, lon, districts=(), state="", radius_km=50,
+                      path=config.FLOOD_EVENTS_CSV):
+    """
+    Flood records for any place in India.
+
+    A record counts if its coordinates lie within `radius_km`, or if it names one of
+    `districts` (whole words) in the same state.
+    """
+    inventory = pd.read_csv(path, low_memory=False)
+    lats = pd.to_numeric(inventory["Latitude"], errors="coerce")
+    lons = pd.to_numeric(inventory["Longitude"], errors="coerce")
+    near = pd.Series(distance_km(lat, lon, lats, lons) <= radius_km, index=inventory.index)
+
+    names = [str(d).strip() for d in districts if str(d).strip()]
+    if names:
+        places = (inventory["Districts"].astype("string").fillna("") + " "
+                  + inventory["Location"].astype("string").fillna(""))
+        pattern = r"\b(?:" + "|".join(map(re.escape, names)) + r")\b"
+        named = places.str.contains(pattern, case=False, regex=True)
+        if state:
+            named &= inventory["State"].astype("string").fillna("").str.contains(
+                re.escape(state), case=False, regex=True)
+        near |= named
+    return _event_dates(inventory[near.fillna(False)])
+
+
+def _event_dates(local):
+    if local.empty:
+        return pd.DataFrame({"start_date": pd.Series(dtype="datetime64[ns]"),
+                             "end_date": pd.Series(dtype="datetime64[ns]")})
     durations = pd.to_numeric(local["Duration(Days)"], errors="coerce")
     parsed = [parse_event_dates(s, e, d)
               for s, e, d in zip(local["Start Date"], local["End Date"], durations)]
@@ -115,12 +156,8 @@ def landslide_thresholds(readings, path=config.LANDSLIDE_CSV, radius_km=250):
     The median and the 75th percentile become the Moderate and High limits.
     """
     catalog = pd.read_csv(path, usecols=["event_date", "latitude", "longitude"]).dropna()
-    lat = np.radians(catalog["latitude"])
-    dlat = lat - np.radians(config.CITY_LAT)
-    dlon = np.radians(catalog["longitude"] - config.CITY_LON)
-    a = (np.sin(dlat / 2) ** 2
-         + np.cos(lat) * np.cos(np.radians(config.CITY_LAT)) * np.sin(dlon / 2) ** 2)
-    nearby = catalog[2 * 6371 * np.arcsin(np.sqrt(a)) <= radius_km]
+    nearby = catalog[distance_km(config.CITY_LAT, config.CITY_LON,
+                                 catalog["latitude"], catalog["longitude"]) <= radius_km]
 
     days = pd.to_datetime(nearby["event_date"], errors="coerce", format="mixed").dt.normalize()
     totals = readings.set_index("date")["rainfall_mm"].rolling(3, min_periods=1).sum()

@@ -7,12 +7,14 @@ import History from './pages/History.jsx';
 import Insights from './pages/Insights.jsx';
 import Models from './pages/Models.jsx';
 import Notifications from './pages/Notifications.jsx';
+import PincodeForecast from './pages/PincodeForecast.jsx';
 import Predict from './pages/Predict.jsx';
 import Settings from './pages/Settings.jsx';
 
 const PAGES = [
-  ['/', 'Dashboard', Dashboard],
-  ['/predict', 'Predict', Predict],
+  ['/', 'Pincode forecast', PincodeForecast],
+  ['/guwahati', 'Guwahati dashboard', Dashboard],
+  ['/predict', 'Predict from values', Predict],
   ['/notifications', 'Notifications', Notifications],
   ['/history', 'History', History],
   ['/data', 'Data', DataSources],
@@ -50,7 +52,7 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <p className="brand">Early Flood Risk<span>Guwahati, Assam</span></p>
+        <p className="brand">Early Flood Risk<span>Any Indian pincode</span></p>
         <nav>
           {PAGES.map(([path, label]) => (
             <NavLink key={path} to={path} end={path === '/'}>
@@ -64,7 +66,7 @@ export default function App() {
       <main>
         <Routes>
           {PAGES.map(([path, , Page]) => <Route key={path} path={path} element={<Page />} />)}
-          <Route path="*" element={<Dashboard />} />
+          <Route path="*" element={<PincodeForecast />} />
         </Routes>
       </main>
 

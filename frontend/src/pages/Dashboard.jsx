@@ -5,7 +5,7 @@ import { Card, Chart, Recommendations, RiskResult, Status, dateTime, percent } f
 const LANDSLIDE = ['Low', 'Moderate', 'High'];
 const whole = (value) => Math.round(value).toLocaleString('en-IN');
 
-function factorText(name, v) {
+export function factorText(name, v) {
   switch (name) {
     case 'Rainfall':
       return [`${v.rainfall_mm.toFixed(1)} mm`, `${v.rain_3d.toFixed(0)} mm in 3 days`];

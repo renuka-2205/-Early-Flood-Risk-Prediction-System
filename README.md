@@ -5,7 +5,8 @@ MCA major project, Acharya Institute of Technology.
 The system estimates the chance of a flood in **Guwahati, Assam** within the next three days
 from six factors (rainfall, river level, humidity, flood history, landslide risk and
 groundwater), shows it as **Green (Low) / Yellow (Medium) / Red (High)**, raises
-notifications and suggests actions. It runs entirely on one computer and works offline.
+notifications and suggests actions. It runs on one computer. The **pincode forecast** works
+for any Indian pincode and needs internet; the Guwahati dashboard and other pages work offline.
 
 It is an academic project and does not replace official flood warnings.
 
@@ -49,16 +50,27 @@ After that the application runs offline.
 
 | Module | Where |
 |--------|-------|
-| 1. Collect data | `backend/sources.py`, Data page |
+| 1. Collect data | `backend/sources.py`, `backend/pincode.py`, Pincode forecast and Data pages |
 | 2. Clean data | `backend/preprocessing.py` |
 | 3. Find patterns | `backend/analysis.py`, `backend/features.py`, Insights page |
 | 4. Train model | `backend/modeling.py` |
-| 5. Predict risk | `backend/prediction.py`, Dashboard and Predict pages |
+| 5. Predict risk | `backend/prediction.py`, Pincode forecast, Guwahati dashboard and Predict pages |
 | 6. Show alerts | `backend/alerts.py`, Notifications page |
 
 ## Using the application
 
-- **Dashboard**: latest risk, the six factors, 90-day charts and recommended actions.
+- **Pincode forecast** (home page, needs internet): enter any 6-digit Indian pincode. The app
+  1. finds the place with India Post (post office, district, state) and its coordinates with
+     OpenStreetMap,
+  2. downloads the last 7 days of weather and the next 7 days of forecast from Open-Meteo
+     (rainfall, humidity, temperature, deep soil moisture),
+  3. downloads river discharge for the largest river within about 20 km (GloFAS via Open-Meteo),
+  4. finds past floods near the place in the India Flood Inventory (within 50 km or the same district),
+  5. predicts the flood risk for today and each of the next 7 days, and shows the highest one.
+
+  A link such as `http://127.0.0.1:5000/?pin=781001` opens with that pincode searched.
+  The models were trained on Guwahati, so results for other places are an approximate guide.
+- **Guwahati dashboard**: latest risk, the six factors, 90-day charts and recommended actions.
   Pick an earlier date to review it, for example 2022-06-17, then **Save and alert**.
 - **Predict**: estimate risk from values you type in.
 - **Notifications**: alerts, also appended to `logs/alerts.log`.

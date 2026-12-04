@@ -8,7 +8,7 @@ import pandas as pd
 from flask import Flask, Response, abort, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from backend import config, database, monitoring
+from backend import config, database, monitoring, pincode
 from backend.features import FACTOR_FEATURES, landslide_index, season_flood_rate
 from backend.prediction import MODEL_LABELS, ModelNotTrained, predictor
 from backend.preprocessing import MEASUREMENTS, VALID_RANGES, clean_readings, flood_day_series
@@ -128,6 +128,24 @@ def create_app():
             "last_run": settings["last_run"],
             "last_fetch_error": settings["last_fetch_error"],
         })
+
+    @app.get("/api/pincode/<pin>")
+    def pincode_location(pin):
+        try:
+            return jsonify(pincode.lookup(pincode.validate(pin)))
+        except pincode.InvalidPincode as exc:
+            abort(400, str(exc))
+        except pincode.ServiceUnavailable as exc:
+            abort(502, str(exc))
+
+    @app.get("/api/pincode/<pin>/forecast")
+    def pincode_forecast(pin):
+        try:
+            return jsonify(pincode.forecast(pin, request.args.get("model")))
+        except pincode.InvalidPincode as exc:
+            abort(400, str(exc))
+        except pincode.ServiceUnavailable as exc:
+            abort(502, str(exc))
 
     @app.get("/api/form-defaults")
     def form_defaults():
