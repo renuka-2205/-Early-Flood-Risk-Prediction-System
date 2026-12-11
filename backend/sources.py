@@ -3,7 +3,9 @@
 
 import logging
 import time
-from datetime import date
+import threading
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import pandas as pd
 import requests
@@ -38,11 +40,64 @@ USER_AGENT = {
 RIVER_GRID_STEP = 0.05
 RIVER_SEARCH_STEPS = 4
 
+# Cache successful weather and river responses for 30 minutes.
+CACHE_TTL = 30 * 60
+_DATA_CACHE = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_get(key):
+    """Return cached data if it is still valid."""
+
+    with _CACHE_LOCK:
+        item = _DATA_CACHE.get(key)
+
+        if item is None:
+            return None
+
+        saved_time, value = item
+
+        if time.time() - saved_time > CACHE_TTL:
+            del _DATA_CACHE[key]
+            return None
+
+        return value
+
+
+def _cache_set(key, value):
+    """Store successful data in the cache."""
+
+    with _CACHE_LOCK:
+        _DATA_CACHE[key] = (time.time(), value)
+
+
+def _retry_delay(response, attempt):
+    """Respect Retry-After when an API returns HTTP 429."""
+
+    retry_after = response.headers.get("Retry-After")
+
+    if retry_after:
+        try:
+            return min(max(float(retry_after), 1), 60)
+        except ValueError:
+            try:
+                retry_date = parsedate_to_datetime(retry_after)
+                delay = (
+                    retry_date - datetime.now(timezone.utc)
+                ).total_seconds()
+                return min(max(delay, 1), 60)
+            except Exception:
+                pass
+
+    return min(15 * attempt, 60)
+
 
 def _get(url, params=None, attempts=4, timeout=120):
-    """GET request with retries and detailed logging."""
+    """GET request with retries and rate-limit handling."""
 
     for attempt in range(1, attempts + 1):
+        response = None
+
         try:
             response = requests.get(
                 url,
@@ -70,7 +125,16 @@ def _get(url, params=None, attempts=4, timeout=120):
             if attempt == attempts:
                 raise
 
-            time.sleep(5 * attempt)
+            if response is not None and response.status_code == 429:
+                delay = _retry_delay(response, attempt)
+            else:
+                delay = min(5 * attempt, 30)
+
+            logger.warning(
+                "Retrying API request in %s seconds",
+                delay,
+            )
+            time.sleep(delay)
 
 
 def _get_json(url, params=None, headers=None, timeout=30):
@@ -91,7 +155,6 @@ def _get_json(url, params=None, headers=None, timeout=30):
         )
 
         response.raise_for_status()
-
         return response.json()
 
     except Exception:
@@ -103,7 +166,6 @@ def _get_json(url, params=None, headers=None, timeout=30):
 
 
 def fetch_weather_history(start, end):
-
     daily = _get(
         ARCHIVE_URL,
         {
@@ -131,7 +193,6 @@ def fetch_weather_history(start, end):
 
 
 def fetch_river_history(start, end):
-
     daily = _get(
         RIVER_URL,
         {
@@ -167,7 +228,7 @@ def fetch_recent(past_days=30):
             ),
             "hourly": "soil_moisture_100_to_255cm",
         },
-        attempts=2,
+        attempts=3,
         timeout=30,
     ).json()
 
@@ -180,7 +241,7 @@ def fetch_recent(past_days=30):
             "forecast_days": 1,
             "daily": "river_discharge",
         },
-        attempts=2,
+        attempts=3,
         timeout=30,
     ).json()["daily"]
 
@@ -243,9 +304,7 @@ def fetch_post_offices(pincode):
 
 
 def geocode_pincode(pincode, fallbacks=()):
-    """
-    Return latitude, longitude, display name and lookup method.
-    """
+    """Return latitude, longitude, display name and lookup method."""
 
     found = _get_json(
         NOMINATIM_URL,
@@ -267,7 +326,6 @@ def geocode_pincode(pincode, fallbacks=()):
         )
 
     for name in fallbacks:
-
         found = _get_json(
             NOMINATIM_URL,
             {
@@ -288,7 +346,6 @@ def geocode_pincode(pincode, fallbacks=()):
             )
 
     for name in fallbacks:
-
         result = _get_json(
             GEOCODE_URL,
             {
@@ -315,9 +372,25 @@ def fetch_area_weather(
     past_days=7,
     forecast_days=8,
 ):
-    """
-    Daily weather from the previous days through the forecast period.
-    """
+    """Fetch weather data, reusing cached results when available."""
+
+    cache_key = (
+        "weather",
+        round(float(lat), 4),
+        round(float(lon), 4),
+        past_days,
+        forecast_days,
+    )
+
+    cached = _cache_get(cache_key)
+
+    if cached is not None:
+        logger.info(
+            "Using cached weather data for %.4f, %.4f",
+            lat,
+            lon,
+        )
+        return cached.copy(deep=True)
 
     weather = _get(
         FORECAST_URL,
@@ -336,7 +409,7 @@ def fetch_area_weather(
             ),
             "hourly": "soil_moisture_100_to_255cm",
         },
-        attempts=2,
+        attempts=3,
         timeout=30,
     ).json()
 
@@ -374,11 +447,15 @@ def fetch_area_weather(
         as_index=False,
     )["soil_moisture"].mean()
 
-    return frame.merge(
+    result = frame.merge(
         soil,
         on="date",
         how="left",
     )
+
+    _cache_set(cache_key, result.copy(deep=True))
+
+    return result
 
 
 def fetch_area_river(
@@ -387,10 +464,28 @@ def fetch_area_river(
     past_days=7,
     forecast_days=8,
 ):
-    """
-    Find river discharge around a pincode.
-    Returns (dataframe, latitude, longitude).
-    """
+    """Find river discharge around a pincode, using cached results."""
+
+    cache_key = (
+        "river",
+        round(float(lat), 3),
+        round(float(lon), 3),
+        past_days,
+        forecast_days,
+    )
+
+    cached = _cache_get(cache_key)
+
+    if cached is not None:
+        logger.info(
+            "Using cached river data for %.4f, %.4f",
+            lat,
+            lon,
+        )
+
+        frame, river_lat, river_lon = cached
+
+        return frame.copy(deep=True), river_lat, river_lon
 
     offsets = [
         step * RIVER_GRID_STEP
@@ -409,12 +504,9 @@ def fetch_area_river(
     best = None
     best_mean = 0.0
 
-    # Query smaller batches rather than sending all 81 coordinates
-    # in one request. This also makes failures easier to isolate.
     batch_size = 9
 
     for start in range(0, len(cells), batch_size):
-
         batch = cells[start:start + batch_size]
 
         try:
@@ -431,7 +523,7 @@ def fetch_area_river(
                     "forecast_days": forecast_days,
                     "daily": "river_discharge",
                 },
-                attempts=2,
+                attempts=3,
                 timeout=60,
             ).json()
 
@@ -445,7 +537,6 @@ def fetch_area_river(
         items = reply if isinstance(reply, list) else [reply]
 
         for item in items:
-
             daily = item.get("daily") or {}
 
             flows = pd.Series(
@@ -475,6 +566,15 @@ def fetch_area_river(
         "river_discharge": daily["river_discharge"],
     })
 
+    _cache_set(
+        cache_key,
+        (
+            frame.copy(deep=True),
+            best["latitude"],
+            best["longitude"],
+        ),
+    )
+
     return (
         frame,
         best["latitude"],
@@ -483,7 +583,6 @@ def fetch_area_river(
 
 
 def download_file(url, path):
-
     path.parent.mkdir(
         parents=True,
         exist_ok=True,
@@ -522,7 +621,6 @@ def download_all(force=False, log=print):
             )
 
         except Exception as exc:
-
             failures.append(label)
 
             log(
