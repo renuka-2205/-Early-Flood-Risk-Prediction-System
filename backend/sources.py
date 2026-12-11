@@ -4,8 +4,7 @@
 import logging
 import time
 import threading
-from datetime import date, datetime, timezone
-from email.utils import parsedate_to_datetime
+from datetime import date
 
 import pandas as pd
 import requests
@@ -71,33 +70,10 @@ def _cache_set(key, value):
         _DATA_CACHE[key] = (time.time(), value)
 
 
-def _retry_delay(response, attempt):
-    """Respect Retry-After when an API returns HTTP 429."""
-
-    retry_after = response.headers.get("Retry-After")
-
-    if retry_after:
-        try:
-            return min(max(float(retry_after), 1), 60)
-        except ValueError:
-            try:
-                retry_date = parsedate_to_datetime(retry_after)
-                delay = (
-                    retry_date - datetime.now(timezone.utc)
-                ).total_seconds()
-                return min(max(delay, 1), 60)
-            except Exception:
-                pass
-
-    return min(15 * attempt, 60)
-
-
 def _get(url, params=None, attempts=4, timeout=120):
-    """GET request with retries and rate-limit handling."""
+    """GET request with short retries and immediate rate-limit handling."""
 
     for attempt in range(1, attempts + 1):
-        response = None
-
         try:
             response = requests.get(
                 url,
@@ -111,30 +87,37 @@ def _get(url, params=None, attempts=4, timeout=120):
                 response.status_code,
             )
 
+            # Never sleep or retry when the API rate limit is reached.
+            if response.status_code == 429:
+                logger.error(
+                    "Open API rate limit reached (429): %s",
+                    response.url,
+                )
+                response.raise_for_status()
+
             response.raise_for_status()
             return response
 
-        except requests.RequestException:
-            logger.exception(
-                "API request failed: %s | Attempt %s/%s",
+        except requests.RequestException as exc:
+            status = getattr(
+                getattr(exc, "response", None),
+                "status_code",
+                None,
+            )
+
+            logger.warning(
+                "API request failed: %s | Attempt %s/%s | Status: %s",
                 url,
                 attempt,
                 attempts,
+                status,
             )
 
-            if attempt == attempts:
+            if status == 429 or attempt == attempts:
                 raise
 
-            if response is not None and response.status_code == 429:
-                delay = _retry_delay(response, attempt)
-            else:
-                delay = min(5 * attempt, 30)
-
-            logger.warning(
-                "Retrying API request in %s seconds",
-                delay,
-            )
-            time.sleep(delay)
+            # Only a short retry for temporary non-rate-limit errors.
+            time.sleep(1)
 
 
 def _get_json(url, params=None, headers=None, timeout=30):
