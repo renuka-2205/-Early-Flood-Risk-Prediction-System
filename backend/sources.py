@@ -1,4 +1,3 @@
-
 """Data collection: public web services and files (Module 1)."""
 
 import logging
@@ -39,8 +38,8 @@ USER_AGENT = {
 RIVER_GRID_STEP = 0.05
 RIVER_SEARCH_STEPS = 4
 
-# Cache successful weather and river responses for 30 minutes.
-CACHE_TTL = 30 * 60
+# Cache successful weather and river responses for 2 hours.
+CACHE_TTL = 2 * 60 * 60
 _DATA_CACHE = {}
 _CACHE_LOCK = threading.Lock()
 
@@ -71,7 +70,7 @@ def _cache_set(key, value):
 
 
 def _get(url, params=None, attempts=4, timeout=120):
-    """GET request with short retries and immediate rate-limit handling."""
+    """GET request with retries. Waits longer when rate limited (429)."""
 
     for attempt in range(1, attempts + 1):
         try:
@@ -87,13 +86,11 @@ def _get(url, params=None, attempts=4, timeout=120):
                 response.status_code,
             )
 
-            # Never sleep or retry when the API rate limit is reached.
             if response.status_code == 429:
                 logger.error(
                     "Open API rate limit reached (429): %s",
                     response.url,
                 )
-                response.raise_for_status()
 
             response.raise_for_status()
             return response
@@ -113,11 +110,14 @@ def _get(url, params=None, attempts=4, timeout=120):
                 status,
             )
 
-            if status == 429 or attempt == attempts:
+            if attempt == attempts:
                 raise
 
-            # Only a short retry for temporary non-rate-limit errors.
-            time.sleep(1)
+            if status == 429:
+                # Rate limited: wait longer before trying again.
+                time.sleep(3 * attempt)
+            else:
+                time.sleep(1)
 
 
 def _get_json(url, params=None, headers=None, timeout=30):
@@ -392,7 +392,7 @@ def fetch_area_weather(
             ),
             "hourly": "soil_moisture_100_to_255cm",
         },
-        attempts=3,
+        attempts=4,
         timeout=30,
     ).json()
 
